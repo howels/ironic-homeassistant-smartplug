@@ -1,0 +1,29 @@
+Home Assistant device manufacturer and model are both ironic-redfish-proxy.
+MQTT topic prefix: {{ .Values.mqtt.topicPrefix }}.
+Device identifier: ironic-redfish-proxy:<host-label>
+Switch entity: switch.ironic_redfish_<host_label>_power
+
+{{- $root := . }}
+{{- range $instance := .Values.instances }}
+{{- $label := $instance.hostLabel | default $instance.name }}
+{{- $base := include "ironic-redfish-proxy.fullname" $root }}
+{{- $fullname := printf "%s-%s" $base $instance.name | trunc 63 | trimSuffix "-" }}
+{{- $sys := $instance.systemID | default "1" }}
+{{- $service := $instance.service | default dict }}
+{{- $port := $service.port | default 8440 }}
+{{- $slug := $label | replace "-" "_" }}
+{{- $address := include "ironic-redfish-proxy.redfishURL" (dict "externalURL" $instance.externalURL "systemID" $sys) }}
+{{- $cred := $instance.credentialsSecret | default (printf "%s-redfish" $fullname) }}
+
+{{ $instance.name }}
+  Redfish URL: {{ $address }}
+  In-cluster URL: http://{{ $fullname }}.{{ $root.Release.Namespace }}.svc:{{ $port }}/redfish/v1/Systems/{{ $sys }}
+  MQTT device: Ironic Redfish {{ $label }}
+  MQTT identifier: ironic-redfish-proxy:{{ $label }}
+  Switch entity: switch.ironic_redfish_{{ $slug }}_power
+  Redfish Secret: {{ $cred }}
+{{- end }}
+
+MQTT Secret: {{ .Values.mqtt.existingSecret }} (keys {{ .Values.mqtt.hostKey }}, {{ .Values.mqtt.usernameKey }}, {{ .Values.mqtt.passwordKey }}).
+The chart does not create Secrets. Create them before the pods start.
+Copy home-assistant/blueprints/ironic_redfish_smart_plug.yaml into Home Assistant and select the MQTT device.

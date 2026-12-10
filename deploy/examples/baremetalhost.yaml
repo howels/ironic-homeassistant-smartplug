@@ -1,0 +1,28 @@
+# BareMetalHost whose power commands go to ironic-redfish-proxy.
+# credentialsName is the Secret in deploy/examples/redfish-secret.yaml.
+# Put this host in the same namespace as that Secret and the Helm release
+# when they should share it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ironic-redfish-host-a
+  namespace: example
+type: Opaque
+stringData:
+  username: admin
+  password: CHANGE_ME
+---
+apiVersion: metal3.io/v1alpha1
+kind: BareMetalHost
+metadata:
+  name: host-a
+  namespace: example
+spec:
+  online: true
+  bootMode: UEFI
+  bootMACAddress: "00:00:5e:00:53:01"
+  automatedCleaningMode: disabled
+  bmc:
+    address: redfish+http://host-a.example/redfish/v1/Systems/1
+    credentialsName: ironic-redfish-host-a
+    disableCertificateVerification: true

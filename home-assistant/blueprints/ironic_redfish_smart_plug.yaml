@@ -1,0 +1,211 @@
+blueprint:
+  name: Ironic Redfish smart plug
+  author: howels
+  domain: automation
+  source_url: https://github.com/howels/ironic-homeassistant-smart-plug/blob/main/home-assistant/blueprints/ironic_redfish_smart_plug.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  description: >-
+    Drive a smart plug from an ironic-redfish-proxy MQTT device.
+
+
+    ironic-redfish-proxy publishes one MQTT device per bare-metal host.
+    The device manufacturer and model are both ironic-redfish-proxy.
+    The device identifier is ironic-redfish-proxy:<host-label>.
+    The device name is "Ironic Redfish <host-label>".
+    The power switch entity is switch.ironic_redfish_<host_label>_power,
+    with hyphens in the host label written as underscores.
+    The device picker lists only those MQTT devices, and only when the
+    device has a switch. The plug picker lists switches whose device
+    class is outlet, which is how Home Assistant classifies a smart plug.
+    The proxy switch has no device class, so it is not in that list.
+
+
+    The switch is the mains command. ON means the plug should be closed.
+    OFF means the plug should be open. The proxy keeps that switch ON during
+    a graceful shutdown delay, and during the first part of a graceful
+    restart, then publishes OFF for the ATX discharge gap and ON again.
+    This automation follows the switch. It does not publish the switch
+    command topic.
+
+
+    The same MQTT device has a Mains binary sensor. This automation
+    publishes the smart plug's state there, retained, whenever the plug
+    turns on or off and when Home Assistant starts. The proxy subscribes
+    to that sensor. A third party that changes the plug is reported to
+    the proxy, which then follows the contact instead of forcing the plug
+    back. The sensor state topic is the switch attribute plug_state_topic.
+
+
+    Each command waits out the debounce, then reads the switch again.
+    A mains publish runs beside that wait and does not cancel it. The
+    plug is switched only when the switch still asks for that state.
+    Keep the debounce shorter than the proxy cycle off delay (default
+    8 seconds). A shorter off pulse is absorbed and the plug never opens.
+
+
+    Before the plug turns on, it must have been off for the minimum off
+    time. That is the discharge gap for a desktop ATX supply. The proxy
+    already waits its cycle off delay before it publishes ON, so the plug
+    stays off for the longer of the two delays.
+
+
+    Home Assistant start publishes the current plug state first. It then
+    waits up to five seconds for the proxy switch to match that state.
+    If the switch still differs, the command sequence pulls the plug to
+    the retained switch. That covers a proxy which is not connected.
+  input:
+    redfish_device:
+      name: Ironic Redfish device
+      description: >-
+        MQTT device published by ironic-redfish-proxy. The list is limited
+        to devices whose manufacturer and model are ironic-redfish-proxy
+        and which provide a switch.
+      selector:
+        device:
+          integration: mqtt
+          manufacturer: ironic-redfish-proxy
+          model: ironic-redfish-proxy
+          entity:
+            domain: switch
+          multiple: false
+    power_plug:
+      name: Smart plug
+      description: >-
+        Switch that feeds the machine's power supply. The list is limited
+        to switches with device class outlet.
+      selector:
+        entity:
+          domain: switch
+          device_class: outlet
+          multiple: false
+    debounce_seconds:
+      name: Debounce
+      description: >-
+        Seconds to wait after an MQTT power change before the plug is
+        switched. A second change inside this window replaces the first.
+        Keep it shorter than the proxy cycle off delay.
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.5
+          mode: slider
+          unit_of_measurement: s
+    minimum_off_seconds:
+      name: Minimum off time
+      description: >-
+        Seconds the plug stays off before it may turn on. A desktop ATX
+        supply needs this gap to discharge.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 1
+          mode: slider
+          unit_of_measurement: s
+
+mode: parallel
+max: 10
+max_exceeded: silent
+triggers:
+  - trigger: device
+    device_id: !input redfish_device
+    domain: switch
+    type: turned_on
+    id: mqtt_switch
+  - trigger: device
+    device_id: !input redfish_device
+    domain: switch
+    type: turned_off
+    id: mqtt_switch
+  - trigger: state
+    entity_id: !input power_plug
+    id: plug_state
+  - trigger: homeassistant
+    event: start
+    id: sync
+variables:
+  redfish_device: !input redfish_device
+  power_plug: !input power_plug
+  debounce_seconds: !input debounce_seconds
+  minimum_off_seconds: !input minimum_off_seconds
+actions:
+  - variables:
+      switch_entity: >-
+        {{ device_entities(redfish_device) | select('match', '^switch\\.') | list | first | default('') }}
+      plug_topic: >-
+        {{ state_attr(switch_entity, 'plug_state_topic') if switch_entity else '' }}
+      plug_payload: >-
+        {{ 'ON' if states(power_plug) == 'on' else 'OFF' }}
+  - choose:
+      - conditions: "{{ trigger.id == 'plug_state' }}"
+        sequence:
+          - condition: template
+            value_template: >-
+              {{ plug_topic | length > 0 and states(power_plug) in ['on', 'off'] }}
+          - action: mqtt.publish
+            data:
+              topic: "{{ plug_topic }}"
+              payload: "{{ plug_payload }}"
+              qos: 1
+              retain: true
+      - conditions: "{{ trigger.id in ['mqtt_switch', 'sync'] }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ trigger.id == 'sync' and plug_topic | length > 0 and states(power_plug) in ['on', 'off'] }}
+            then:
+              - action: mqtt.publish
+                data:
+                  topic: "{{ plug_topic }}"
+                  payload: "{{ plug_payload }}"
+                  qos: 1
+                  retain: true
+              - wait_template: "{{ states(switch_entity) == states(power_plug) }}"
+                timeout:
+                  seconds: 5
+                continue_on_timeout: true
+          - delay:
+              seconds: "{{ debounce_seconds }}"
+          - variables:
+              desired: >-
+                {{ states(switch_entity) if switch_entity else 'unknown' }}
+          - condition: template
+            value_template: "{{ switch_entity | length > 0 and desired in ['on', 'off'] }}"
+          - choose:
+              - conditions: "{{ desired == 'off' }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ states(switch_entity) == 'off' and states(power_plug) != 'off' }}"
+                    then:
+                      - action: switch.turn_off
+                        target:
+                          entity_id: "{{ power_plug }}"
+              - conditions: "{{ desired == 'on' }}"
+                sequence:
+                  - variables:
+                      off_for: >-
+                        {% if states(power_plug) == 'off' %}
+                          {{ (as_timestamp(now()) - as_timestamp(states[power_plug].last_changed)) | float(0) }}
+                        {% else %}
+                          {{ minimum_off_seconds | float(0) }}
+                        {% endif %}
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ states(power_plug) == 'off' and (off_for | float(0)) < (minimum_off_seconds | float(0)) }}
+                    then:
+                      - delay:
+                          seconds: "{{ (minimum_off_seconds | float(0)) - (off_for | float(0)) }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ states(switch_entity) == 'on' and states(power_plug) != 'on' }}"
+                    then:
+                      - action: switch.turn_on
+                        target:
+                          entity_id: "{{ power_plug }}"

@@ -1,0 +1,36 @@
+# Two hosts, two external URLs, one MQTT Secret.
+# Copy this file, set the URLs, and create the Secrets in deploy/examples
+# before install. fullnameOverride keeps Service names short:
+# ironic-redfish-host-a and ironic-redfish-host-b.
+fullnameOverride: ironic-redfish
+
+mqtt:
+  existingSecret: ironic-redfish-mqtt
+
+instances:
+  - name: host-a
+    hostLabel: host-a
+    externalURL: http://host-a.example
+    credentialsSecret: ironic-redfish-host-a
+    service:
+      port: 8440
+    ingress:
+      enabled: true
+      className: ""
+      annotations: {}
+      tls:
+        enabled: false
+        secretName: ""
+  - name: host-b
+    hostLabel: host-b
+    externalURL: https://host-b.example
+    credentialsSecret: ironic-redfish-host-b
+    service:
+      port: 8440
+    ingress:
+      enabled: true
+      className: ""
+      annotations: {}
+      tls:
+        enabled: true
+        secretName: host-b-tls

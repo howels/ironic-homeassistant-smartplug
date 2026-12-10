@@ -1,0 +1,26 @@
+{{- $root := . }}
+{{- range $instance := .Values.instances }}
+{{- $base := include "ironic-redfish-proxy.fullname" $root }}
+{{- $fullname := printf "%s-%s" $base $instance.name | trunc 63 | trimSuffix "-" }}
+{{- $service := $instance.service | default dict }}
+{{- $port := $service.port | default 8440 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "ironic-redfish-proxy.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $instance.name }}
+spec:
+  type: {{ $service.type | default "ClusterIP" }}
+  selector:
+    app.kubernetes.io/name: {{ include "ironic-redfish-proxy.name" $root }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/component: {{ $instance.name }}
+  ports:
+    - name: redfish
+      port: {{ $port }}
+      targetPort: redfish
+      protocol: TCP
+{{- end }}

@@ -1,0 +1,13 @@
+# Instantiated blueprint for one host. Replace the device id with the
+# MQTT device ironic-redfish-proxy creates. The entity id of that device's
+# switch is switch.ironic_redfish_host_a_power when the host label is
+# host-a. The device picker fills redfish_device; this file shows the shape.
+- id: ironic_redfish_host_a_plug
+  alias: Ironic Redfish host-a smart plug
+  use_blueprint:
+    path: ironic_redfish_smart_plug.yaml
+    input:
+      redfish_device: 00000000000000000000000000000000
+      power_plug: switch.example_power_plug
+      debounce_seconds: 1
+      minimum_off_seconds: 5

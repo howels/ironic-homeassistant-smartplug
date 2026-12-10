@@ -1,0 +1,135 @@
+{{- include "ironic-redfish-proxy.validate" . }}
+{{- $root := . }}
+{{- $mqttSecret := .Values.mqtt.existingSecret }}
+{{- range $instance := .Values.instances }}
+{{- $label := $instance.hostLabel | default $instance.name }}
+{{- $base := include "ironic-redfish-proxy.fullname" $root }}
+{{- $fullname := printf "%s-%s" $base $instance.name | trunc 63 | trimSuffix "-" }}
+{{- $sys := $instance.systemID | default "1" }}
+{{- $external := $instance.externalURL }}
+{{- $cred := $instance.credentialsSecret | default (printf "%s-redfish" $fullname) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "ironic-redfish-proxy.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $instance.name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "ironic-redfish-proxy.name" $root }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+      app.kubernetes.io/component: {{ $instance.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "ironic-redfish-proxy.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $instance.name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+      {{- with $root.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: proxy
+          image: {{ include "ironic-redfish-proxy.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml $root.Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: redfish
+              containerPort: 8440
+              protocol: TCP
+          env:
+            - name: REDFISH_LISTEN_PORT
+              value: "8440"
+            - name: REDFISH_SYSTEM_ID
+              value: {{ $sys | quote }}
+            - name: REDFISH_HOST_LABEL
+              value: {{ $label | quote }}
+            - name: REDFISH_EXTERNAL_URL
+              value: {{ $external | quote }}
+            - name: REDFISH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $cred }}
+                  key: username
+            - name: REDFISH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $cred }}
+                  key: password
+            - name: REDFISH_POWER_ON_DELAY
+              value: {{ $root.Values.power.powerOnDelay | quote }}
+            - name: REDFISH_FORCE_OFF_DELAY
+              value: {{ $root.Values.power.forceOffDelay | quote }}
+            - name: REDFISH_GRACEFUL_SHUTDOWN_DELAY
+              value: {{ $root.Values.power.gracefulShutdownDelay | quote }}
+            - name: REDFISH_CYCLE_OFF_DELAY
+              value: {{ $root.Values.power.cycleOffDelay | quote }}
+            - name: REDFISH_GRACEFUL_RESTART_DELAY
+              value: {{ $root.Values.power.gracefulRestartDelay | quote }}
+            - name: MQTT_ENABLED
+              value: "true"
+            - name: MQTT_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mqttSecret }}
+                  key: {{ $root.Values.mqtt.hostKey }}
+            - name: MQTT_PORT
+              value: {{ $root.Values.mqtt.port | quote }}
+            - name: MQTT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mqttSecret }}
+                  key: {{ $root.Values.mqtt.usernameKey }}
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mqttSecret }}
+                  key: {{ $root.Values.mqtt.passwordKey }}
+            - name: MQTT_TOPIC_PREFIX
+              value: {{ $root.Values.mqtt.topicPrefix | quote }}
+            - name: MQTT_DISCOVERY_PREFIX
+              value: {{ $root.Values.mqtt.discoveryPrefix | quote }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: redfish
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: redfish
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: redfish
+            periodSeconds: 20
+          resources:
+            {{- toYaml $root.Values.resources | nindent 12 }}
+{{- end }}

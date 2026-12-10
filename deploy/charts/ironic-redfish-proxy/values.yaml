@@ -1,0 +1,63 @@
+# One release runs every instance. Each entry is its own Deployment, Service,
+# and optional Ingress. Power state is kept in memory, so each instance is a
+# single replica.
+
+image:
+  repository: ghcr.io/howels/ironic-homeassistant-smart-plug
+  # Empty uses Chart.appVersion. The workflow publishes that tag from the git
+  # tag v<appVersion>.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# MQTT broker credentials. The chart reads this Secret and does not create it.
+# Keys: host, username, password. Create it with deploy/examples/mqtt-secret.yaml.
+mqtt:
+  existingSecret: ironic-redfish-mqtt
+  hostKey: host
+  usernameKey: username
+  passwordKey: password
+  port: 1883
+  topicPrefix: ironic-redfish
+  discoveryPrefix: homeassistant
+
+# Delays the Redfish state machine reports. Keep cycleOffDelay longer than the
+# Home Assistant blueprint debounce, or a restart's off pulse is absorbed.
+power:
+  powerOnDelay: 4s
+  forceOffDelay: 2s
+  gracefulShutdownDelay: 30s
+  cycleOffDelay: 8s
+  gracefulRestartDelay: 20s
+
+# Replace this empty list. See values-example.yaml.
+instances: []
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
